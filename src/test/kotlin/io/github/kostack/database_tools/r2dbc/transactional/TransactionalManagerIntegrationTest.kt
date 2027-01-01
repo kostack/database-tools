@@ -255,6 +255,22 @@ class TransactionalManagerIntegrationTest {
       assertEquals(1L, countUsers(), "transaction itself still commits")
     }
 
+  @Test
+  fun `runs actions again after restart`(): Unit =
+    runBlocking {
+      repeat(2) {
+        manager.stop()
+        manager.start()
+        val done = CompletableDeferred<Unit>()
+
+        transactionalOperator.executeAndAwait {
+          manager.afterCommit("after-restart") { done.complete(Unit) }
+        }
+
+        withTimeout(5.seconds) { done.await() }
+      }
+    }
+
   private suspend fun insertUser(name: String) {
     databaseClient.sql("INSERT INTO users (name) VALUES (:name)").bind("name", name).await()
   }

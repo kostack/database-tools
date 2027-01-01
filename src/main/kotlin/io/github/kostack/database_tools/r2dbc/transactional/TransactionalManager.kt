@@ -11,6 +11,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.reactor.awaitSingle
@@ -27,29 +29,23 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/**
- * Runs actions after the current reactive transaction commits, in a background scope owned by this bean.
- *
- * On application shutdown the bean stops accepting new after-commit actions, waits up to
- * [shutdownTimeout] for running ones to finish, then cancels whatever is left. This happens in
- * the [SmartLifecycle] stop phase: after the web server has stopped taking new requests, and
- * before singletons such as the connection pool are destroyed.
- */
 class TransactionalManager(
   private val defaultTimeout: Duration = DEFAULT_AFTER_COMMIT_TIMEOUT,
   private val shutdownTimeout: Duration = DEFAULT_SHUTDOWN_TIMEOUT,
-  dispatcher: CoroutineDispatcher = Dispatchers.Default
+  private val dispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : SmartLifecycle {
-  private val job = SupervisorJob()
-  private val scope =
+  @Volatile
+  private var scope = newScope()
+  private val accepting = AtomicBoolean(true)
+  private val running = AtomicBoolean(false)
+
+  private fun newScope() =
     CoroutineScope(
-      job +
+      SupervisorJob() +
         dispatcher +
         CoroutineName("after-commit") +
         CoroutineExceptionHandler { _, failure -> logger.error("After-commit action crashed", failure) }
     )
-  private val accepting = AtomicBoolean(true)
-  private val running = AtomicBoolean(false)
 
   suspend fun <T> inTransaction(
     name: String,
@@ -118,12 +114,17 @@ class TransactionalManager(
   }
 
   override fun start() {
+    if (running.get()) return
+    // stop() cancels the scope, and a canceled scope never launches again
+    if (!scope.isActive) scope = newScope()
+    accepting.set(true)
     running.set(true)
   }
 
   override fun stop() {
     if (!running.compareAndSet(true, false)) return
     accepting.set(false)
+    val job = scope.coroutineContext.job
     val pending = job.children.toList()
     if (pending.isNotEmpty()) {
       logger.info("Waiting up to {} for {} after-commit action(s) to finish", shutdownTimeout, pending.size)

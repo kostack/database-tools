@@ -926,7 +926,7 @@ Programmatic transactions work the same way (`transactionalOperator.executeAndAw
 
 **`inTransaction(name) { … }`** runs the block if a transaction is active and throws `IllegalStateException` otherwise — a guard for code that must never run outside a transaction.
 
-**Shutdown.** The bean is a `SmartLifecycle`. On application stop it stops accepting new actions (late ones are dropped with a `WARN`), waits up to `shutdownTimeout` (10s) for running actions, then cancels the rest. This happens after the web server has stopped taking requests and before the connection pool is closed.
+**Shutdown.** The bean is a `SmartLifecycle`. On application stop it stops accepting new actions (late ones are dropped with a `WARN`), waits up to `shutdownTimeout` (10s) for running actions, then cancels the rest. This happens after the web server has stopped taking requests and before the connection pool is closed. If the context is started again (e.g. a cached Spring test context), the bean accepts actions again.
 
 To change the defaults, declare your own bean (the auto-configured one backs off):
 
